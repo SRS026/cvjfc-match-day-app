@@ -1,4 +1,4 @@
-import { BLOCK, FULL, fmt, gameSecs, isRunning, playerSecs } from './clock';
+import { BLOCK, FULL, HALF, fmt, gameSecs, isRunning, playerSecs } from './clock';
 import { POSITIONS, SLOTS, type GameNo, type Live, type Player, type Pos } from './types';
 
 // ---------- Colour status ----------
@@ -154,6 +154,9 @@ export const MAX_ON = 25 * 60;
 /** Nobody sits longer than this in one spell: they come on at the last change before passing it. */
 export const MAX_BENCH = 10 * 60;
 
+/** Everyone should play about this long in the second half (within MIN_GAIN). */
+export const MIN_HALF2 = 10 * 60;
+
 /**
  * Who goes off and who comes on at the next change.
  *
@@ -162,7 +165,10 @@ export const MAX_BENCH = 10 * 60;
  * 2. Must come on: anyone who would pass 10 minutes in a row on the bench before the following
  *    change. Changes are at most 10 minutes apart, and the bench (3 at most) always fits on the
  *    pitch, so following the suggestions on time keeps every bench spell to 10 minutes.
- * 3. Everyone else: most minutes off, fewest minutes on, but only where it makes things fairer
+ * 3. Both halves count: anyone on since kick-off must go off at 15:00, so nobody plays the whole
+ *    first half if the bench allows it. In the second half, a child who would otherwise end up
+ *    short of 10 minutes comes on next, and is the last to be taken off.
+ * 4. Everyone else: most minutes off, fewest minutes on, but only where it makes things fairer
  *    (the child coming off ends up at least MIN_GAIN ahead of the child coming on).
  *
  * At 15:00, anyone who came on at 10:00 or later stays on.
@@ -176,25 +182,38 @@ export function suggestions(live: Live, now: number): Change[] {
   const since = new Map(live.players.map(p => [p.id, p.since]));
   const all = ranked(live, now);
 
-  const mustOff = (r: Ranked) => following - since.get(r.id)! >= MAX_ON - 1e-6;
+  const wholeHalf = (r: Ranked) => target < HALF - 1e-6 && following >= HALF - 1e-6 && since.get(r.id)! < 1e-6;
+  const mustOff = (r: Ranked) => following - since.get(r.id)! >= MAX_ON - 1e-6 || wholeHalf(r);
   const mustOn = (r: Ranked) => following - since.get(r.id)! > MAX_BENCH + 1e-6;
-  // Must-go players first, then the usual fairness order.
-  const first = (must: (r: Ranked) => boolean, order: (a: Ranked, b: Ranked) => number) => (a: Ranked, b: Ranked) =>
-    Number(must(b)) - Number(must(a)) || order(a, b);
+  // Would sitting out this change leave the child short of second-half minutes, even if they
+  // then played from the following change to full time?
+  const half1 = new Map(live.players.map(p => [p.id, p.half1]));
+  const shortHalf2 = (r: Ranked) => {
+    if (target < HALF - 1e-6) return false;
+    const first = half1.get(r.id);
+    if (clock > HALF + 1e-6 && first === undefined) return false; // game saved before this was tracked
+    const played = clock > HALF + 1e-6 ? r.secs - first! + (r.pos ? target - clock : 0) : 0;
+    return played + FULL - following < MIN_HALF2 - MIN_GAIN;
+  };
+  // Lower goes first; ties use the usual fairness order.
+  const offRank = (r: Ranked) => (mustOff(r) ? 0 : shortHalf2(r) ? 2 : 1);
+  const onRank = (r: Ranked) => (mustOn(r) ? 0 : shortHalf2(r) ? 1 : 2);
 
   // The 15:00 change never takes off anyone who came on at (or since) the 10:00 stop.
   const at15 = target >= 15 * 60 - 1e-6 && target < 20 * 60 - 1e-6;
   const justOn = (r: Ranked) => at15 && since.get(r.id)! >= 10 * 60 - 1e-6;
 
-  const pitch = all.filter(p => p.pos && !justOn(p)).sort(first(mustOff, offOrder));
-  const bench = all.filter(p => !p.pos).sort(first(mustOn, onOrder));
+  const pitch = all.filter(p => p.pos && !justOn(p)).sort((a, b) => offRank(a) - offRank(b) || offOrder(a, b));
+  const bench = all.filter(p => !p.pos).sort((a, b) => onRank(a) - onRank(b) || onOrder(a, b));
   // Everyone on the pitch gains the same time before the change, so ranking is unaffected;
   // only the "does it help?" check needs the projected minutes.
   const ahead = Math.max(0, target - clock);
   const out: Change[] = [];
   for (let i = 0; i < Math.min(pitch.length, bench.length); i++) {
     const off = pitch[i], on = bench[i];
-    const needed = mustOff(off) || mustOn(on);
+    // Never swap one child short of second-half minutes for another, unless the bench limit needs it.
+    if (offRank(off) === 2 && !mustOn(on)) break;
+    const needed = mustOff(off) || onRank(on) < 2;
     if (!needed && off.secs + ahead - on.secs < MIN_GAIN) break; // later pairs are even closer
     out.push({ onId: on.id, onName: on.name, offId: off.id, offName: off.name, pos: off.pos as Pos });
   }

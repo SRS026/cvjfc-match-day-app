@@ -221,12 +221,14 @@ describe('rolling changes and fairness', () => {
     expect(gameSecs(l, now)).toBe(2400);
     for (const p of l.players) spell(p, 2400);
     const minutes = l.players.map(p => p.secs / 60).sort((a, b) => a - b);
-    return { minutes, maxOn: Math.max(...longestOn.values()), maxBench: Math.max(0, ...longestBench.values()) };
+    const halves = l.players.map(p => [p.half1! / 60, (p.secs - p.half1!) / 60]);
+    return { minutes, halves, maxOn: Math.max(...longestOn.values()), maxBench: Math.max(0, ...longestBench.values()) };
   }
 
   it('8 players: everyone gets 25 minutes, nobody 25 in a row, nobody benched over 10', () => {
     const g = playGame(squad);
     expect(g.minutes).toEqual([25, 25, 25, 25, 25, 25, 25, 25]);
+    for (const h of g.halves.flat()) expect([10, 15]).toContain(h); // balanced in both halves
     expect(g.maxOn).toBeLessThan(25);
     expect(g.maxBench).toBeLessThanOrEqual(10);
   });
@@ -236,6 +238,8 @@ describe('rolling changes and fairness', () => {
     expect(g.minutes[0]).toBeGreaterThanOrEqual(25);
     expect(g.minutes.at(-1)).toBeLessThanOrEqual(30);
     expect(g.maxOn).toBeLessThan(25);
+    expect(g.halves.filter(h => h[0] === 20)).toHaveLength(1); // only 4 starters can be off by 15:00
+    for (const h of g.halves) expect(h[1]).toBeGreaterThanOrEqual(10);
     expect(g.maxBench).toBeLessThanOrEqual(10);
   });
 
@@ -299,6 +303,27 @@ describe('rolling changes and fairness', () => {
     // Everyone came on at 10:00: nobody is taken off.
     l.players.forEach(p => (p.since = 600));
     expect(suggestions(l, T0)).toHaveLength(0);
+  });
+
+  it('a starter still on at 15:00 must come off, even if it gains under a minute', () => {
+    const l = newLive();
+    l.clock.base = 900;
+    l.approvedAt.push(600);
+    l.players.forEach(p => ((p.secs = p.pos ? 300 : 880), (p.since = p.pos ? 600 : 880)));
+    Object.assign(l.players[0], { secs: 900, since: 0 });
+    expect(suggestions(l, T0).map(c => c.offName)).toEqual(['A']);
+  });
+
+  it('a child short of second-half minutes comes on first and is last off', () => {
+    const l = newLive();
+    l.clock.base = 2100;
+    // Everyone has 10 minutes of the second half, except S3 (bench) and A (pitch) with 5.
+    l.players.forEach(p => Object.assign(p, { secs: 1300, half1: 700, since: 1800 }));
+    Object.assign(l.players[7], { secs: 1500, half1: 1200 }); // S3: most minutes, but 20 + 5
+    Object.assign(l.players[0], { secs: 1500, half1: 1200 }); // A: the same, on the pitch
+    const ch = suggestions(l, T0);
+    expect(ch.map(c => c.onName)).toEqual(['S3']);
+    expect(ch.map(c => c.offName)).not.toContain('A');
   });
 
   it('3 subs always come on at 10:00', () => {

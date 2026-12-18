@@ -15,6 +15,8 @@ export interface Player {
   pos: Pos | null;
   /** Seconds played, settled up to clock.base. Live seconds are added on top while running. */
   secs: number;
+  /** Seconds played in the first half, noted when the clock reaches 20:00. */
+  half1?: number;
   /** Game-clock second when this player last went on or came off (for stint length). */
   since: number;
 }

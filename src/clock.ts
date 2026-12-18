@@ -2,6 +2,7 @@ import type { Live } from './types';
 
 export const BLOCK = 600; // 10 minutes
 export const FULL = 2400; // 40 minutes
+export const HALF = 1200; // 20 minutes
 
 /** The next 10-minute mark after `c` (capped at full time). */
 export function nextStop(c: number): number {
@@ -46,6 +47,7 @@ export function settle(live: Live, now: number): void {
   clock.base += d;
   if (clock.base >= clock.target - 1e-6) {
     clock.base = clock.target;
+    if (clock.base === HALF) for (const p of live.players) p.half1 = p.secs;
     clock.runningSince = null;
   } else {
     clock.runningSince = now;
