@@ -32,7 +32,7 @@ export interface Live {
   game: GameNo;
   players: Player[];
   clock: Clock;
-  /** Change moments (stop second, or 1500 / 2100 for rolling) already approved or rejected. */
+  /** Change moments (stop second, or 900 / 1500 / 2100 for rolling) already approved or rejected. */
   approvedAt: number[];
   view: View;
   /** True while the Full Time Summary / Take Screenshot pop-up is showing. */

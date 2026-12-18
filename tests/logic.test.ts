@@ -109,7 +109,7 @@ describe('approve and OFF NEXT gating', () => {
     expect(suggestionHeader(l, T0).label).toBe('Stoppage Changes Now (10:00)');
     l.approvedAt.push(600);
     expect(canApprove(l, T0)).toBe(false);
-    expect(suggestionHeader(l, T0)).toEqual({ label: 'Stoppage Changes @ 20:00', countdown: '10:00' });
+    expect(suggestionHeader(l, T0)).toEqual({ label: 'Rolling Changes @ 15:00', countdown: '5:00' });
   });
 
   it('stays greyed out at a stop when there are no subs', () => {
@@ -117,7 +117,7 @@ describe('approve and OFF NEXT gating', () => {
     l.clock.base = 600;
     expect(canApprove(l, T0)).toBe(false);
     expect(showOffNext(l, T0)).toBe(false);
-    expect(suggestionHeader(l, T0).label).toBe('Stoppage Changes @ 20:00');
+    expect(suggestionHeader(l, T0).label).toBe('Rolling Changes @ 15:00');
   });
 
   it('a mid-block injury pause is not a stop', () => {
@@ -174,7 +174,7 @@ describe('rolling changes and fairness', () => {
     l.approvedAt.push(600); // Reject records the moment without swapping
     expect(changeMoment(l, T0)).toBeNull();
     expect(l.players.filter(p => p.pos).map(p => p.name)).toEqual(['A', 'B', 'C', 'D', 'E']);
-    expect(suggestionHeader(l, T0).label).toBe('Stoppage Changes @ 20:00');
+    expect(suggestionHeader(l, T0).label).toBe('Rolling Changes @ 15:00');
   });
 
   it('after the 20:00 stop, previews the 25:00 rolling change', () => {
@@ -185,7 +185,7 @@ describe('rolling changes and fairness', () => {
   });
 
   // Plays a whole game the way the coaches would: approve at each stop,
-  // make the suggested swaps at 25:00 and 35:00 while the clock keeps running.
+  // make the suggested swaps at 15:00, 25:00 and 35:00 while the clock keeps running.
   function playGame(names: string[]) {
     const l = newLive(names);
     let now = T0;
@@ -205,10 +205,10 @@ describe('rolling changes and fairness', () => {
     };
     for (let block = 0; block < 4; block++) {
       start(l, now);
-      if (block >= 2) {
+      if (block >= 1) {
         now += 5 * 60_000;
         settle(l, now);
-        expect(l.clock.runningSince).not.toBeNull(); // clock keeps running at 25:00 / 35:00
+        expect(l.clock.runningSince).not.toBeNull(); // clock keeps running at 15:00 / 25:00 / 35:00
         apply();
       }
       now += 20 * 60_000;
@@ -231,10 +231,11 @@ describe('rolling changes and fairness', () => {
     expect(g.maxBench).toBeLessThanOrEqual(10);
   });
 
-  it('7 players: everyone within 25–30 minutes, nobody benched over 10', () => {
+  it('7 players: everyone within 25–30 minutes, nobody 25 in a row, nobody benched over 10', () => {
     const g = playGame(['A', 'B', 'C', 'D', 'E', 'S1', 'S2', '']);
     expect(g.minutes[0]).toBeGreaterThanOrEqual(25);
     expect(g.minutes.at(-1)).toBeLessThanOrEqual(30);
+    expect(g.maxOn).toBeLessThan(25);
     expect(g.maxBench).toBeLessThanOrEqual(10);
   });
 
@@ -243,6 +244,39 @@ describe('rolling changes and fairness', () => {
     expect(g.minutes[0]).toBeGreaterThanOrEqual(30);
     expect(g.minutes.at(-1)).toBeLessThanOrEqual(35);
     expect(g.maxBench).toBeLessThanOrEqual(10);
+  });
+
+  it('nobody is benched over 10 minutes, whatever manual subs the coaches make', () => {
+    let seed = 1;
+    const rand = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    const points = [600, 900, 1200, 1500, 1800, 2100];
+    for (let game = 0; game < 2000; game++) {
+      const l = newLive(['A', 'B', 'C', 'D', 'E', 'S1', game % 3 ? 'S2' : '', game % 3 > 1 ? 'S3' : '']);
+      let worst = 0;
+      const swap = (onId: number, offId: number) => {
+        const on = l.players.find(p => p.id === onId)!, off = l.players.find(p => p.id === offId)!;
+        worst = Math.max(worst, l.clock.base - on.since);
+        on.pos = off.pos; off.pos = null; on.since = off.since = l.clock.base;
+      };
+      const goTo = (t: number) => {
+        for (const p of l.players) if (p.pos) p.secs += t - l.clock.base;
+        l.clock.base = t;
+      };
+      const manual = Array.from({ length: 1 + Math.floor(rand() * 3) }, () => Math.floor(rand() * 2399) + 0.5);
+      for (const t of [...points, ...manual].sort((a, b) => a - b)) {
+        goTo(t);
+        if (points.includes(t)) {
+          for (const c of suggestions(l, T0)) swap(c.onId, c.offId);
+          l.approvedAt.push(t);
+        } else {
+          const on = l.players.filter(p => p.pos), bench = l.players.filter(p => !p.pos);
+          swap(bench[Math.floor(rand() * bench.length)].id, on[Math.floor(rand() * on.length)].id);
+        }
+      }
+      goTo(2400);
+      for (const p of l.players) if (!p.pos) worst = Math.max(worst, 2400 - p.since);
+      expect(worst).toBeLessThanOrEqual(600);
+    }
   });
 
   it('3 subs always come on at 10:00', () => {
@@ -277,6 +311,7 @@ describe('whistle', () => {
     expect(whistleBlows(1199.9, 1200)).toBe(3);
     expect(whistleBlows(1799.75, 1800)).toBe(3);
     expect(whistleBlows(2399.9, 2400)).toBe(3);
+    expect(whistleBlows(899.8, 900.05)).toBe(2);
     expect(whistleBlows(1499.8, 1500.05)).toBe(2);
     expect(whistleBlows(2099.8, 2100.1)).toBe(2);
   });

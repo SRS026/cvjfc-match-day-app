@@ -83,16 +83,16 @@ export interface Change {
 /** Play stops at these (clock auto-stops; Approve button). */
 export const STOPPAGES = [10 * 60, 20 * 60, 30 * 60];
 /** Rolling changes: the clock keeps running; OFF NEXT is a prompt for the coaches. */
-export const ROLLING = [25 * 60, 35 * 60];
+export const ROLLING = [15 * 60, 25 * 60, 35 * 60];
 const POINTS = [...STOPPAGES, ...ROLLING].sort((a, b) => a - b);
-const ROLLING_WINDOW = 5 * 60; // 25:00–30:00 and 35:00–40:00
+const ROLLING_WINDOW = 5 * 60; // 15:00–20:00, 25:00–30:00 and 35:00–40:00
 
 /** A swap must gain at least this much fairness, so a few seconds' difference never triggers one. */
 export const MIN_GAIN = 60;
 
 /**
  * Whistle blows due as the clock moves from `prev` to `cur` (game seconds):
- * 3 at the stops (10, 20, 30, 40 min), 2 at the rolling changes (25, 35 min), 0 otherwise.
+ * 3 at the stops (10, 20, 30, 40 min), 2 at the rolling changes (15, 25, 35 min), 0 otherwise.
  */
 export function whistleBlows(prev: number, cur: number): number {
   let blows = 0;
@@ -116,7 +116,7 @@ function pendingStop(live: Live, now: number): boolean {
   return !live.approvedAt.includes(Math.round(gameSecs(live, now)));
 }
 
-/** The rolling point (25:00 or 35:00) whose window we're in, if any. */
+/** The rolling point (15:00, 25:00 or 35:00) whose window we're in, if any. */
 function rollingNow(c: number): number | null {
   return ROLLING.find(r => c >= r - 1e-6 && c < r + ROLLING_WINDOW - 1e-6) ?? null;
 }
@@ -133,7 +133,7 @@ function planTarget(live: Live, now: number): number {
   return changeMoment(live, now) !== null ? gameSecs(live, now) : nextPoint(gameSecs(live, now));
 }
 
-/** Inside a 25:00 / 35:00 rolling window that hasn't been approved or rejected yet. */
+/** Inside a 15:00 / 25:00 / 35:00 rolling window that hasn't been approved or rejected yet. */
 function pendingRolling(live: Live, now: number): number | null {
   const r = rollingNow(gameSecs(live, now));
   return r !== null && !live.approvedAt.includes(r) ? r : null;
@@ -141,7 +141,7 @@ function pendingRolling(live: Live, now: number): number | null {
 
 /**
  * The change moment awaiting a decision (its game-second key), or null:
- * an unanswered 10/20/30 stop, or an unanswered 25:00 / 35:00 rolling window.
+ * an unanswered 10/20/30 stop, or an unanswered 15:00 / 25:00 / 35:00 rolling window.
  * Approve or Reject records this key in approvedAt, so each moment is decided once.
  */
 export function changeMoment(live: Live, now: number): number | null {
@@ -151,7 +151,7 @@ export function changeMoment(live: Live, now: number): number | null {
 
 /** Nobody plays this long in one spell: they come off at the last change before reaching it. */
 export const MAX_ON = 25 * 60;
-/** A child who has sat this long on the bench is first in line to come back on. */
+/** Nobody sits longer than this in one spell: they come on at the last change before passing it. */
 export const MAX_BENCH = 10 * 60;
 
 /**
@@ -159,7 +159,9 @@ export const MAX_BENCH = 10 * 60;
  *
  * 1. Must go off: anyone who would reach 25 minutes in a row before the following change
  *    (so a starter is off by 20:00, and someone on from 10:00 is off by 30:00).
- * 2. Must come on: anyone who will have sat 10 minutes or more on the bench by this change.
+ * 2. Must come on: anyone who would pass 10 minutes in a row on the bench before the following
+ *    change. Changes are at most 10 minutes apart, and the bench (3 at most) always fits on the
+ *    pitch, so following the suggestions on time keeps every bench spell to 10 minutes.
  * 3. Everyone else: most minutes off, fewest minutes on, but only where it makes things fairer
  *    (the child coming off ends up at least MIN_GAIN ahead of the child coming on).
  *
@@ -173,7 +175,7 @@ export function suggestions(live: Live, now: number): Change[] {
   const all = ranked(live, now);
 
   const mustOff = (r: Ranked) => following - since.get(r.id)! >= MAX_ON - 1e-6;
-  const mustOn = (r: Ranked) => target - since.get(r.id)! >= MAX_BENCH - 1e-6;
+  const mustOn = (r: Ranked) => following - since.get(r.id)! > MAX_BENCH + 1e-6;
   // Must-go players first, then the usual fairness order.
   const first = (must: (r: Ranked) => boolean, order: (a: Ranked, b: Ranked) => number) => (a: Ranked, b: Ranked) =>
     Number(must(b)) - Number(must(a)) || order(a, b);
@@ -196,7 +198,7 @@ export function suggestions(live: Live, now: number): Change[] {
 // ---------- Gating ----------
 
 /**
- * Approve / Reject are live at a 10/20/30 stop or in a 25:00 / 35:00 rolling window,
+ * Approve / Reject are live at a 10/20/30 stop or in a 15:00 / 25:00 / 35:00 rolling window,
  * once per moment, and only when there's a change worth making.
  */
 export function canApprove(live: Live, now: number): boolean {
