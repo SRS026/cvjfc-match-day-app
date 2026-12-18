@@ -250,6 +250,7 @@ describe('rolling changes and fairness', () => {
     let seed = 1;
     const rand = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
     const points = [600, 900, 1200, 1500, 1800, 2100];
+    let tookOffNewSub = 0;
     for (let game = 0; game < 2000; game++) {
       const l = newLive(['A', 'B', 'C', 'D', 'E', 'S1', game % 3 ? 'S2' : '', game % 3 > 1 ? 'S3' : '']);
       let worst = 0;
@@ -266,7 +267,11 @@ describe('rolling changes and fairness', () => {
       for (const t of [...points, ...manual].sort((a, b) => a - b)) {
         goTo(t);
         if (points.includes(t)) {
-          for (const c of suggestions(l, T0)) swap(c.onId, c.offId);
+          for (const c of suggestions(l, T0)) {
+            const off = l.players.find(p => p.id === c.offId)!;
+            if (t === 900 && off.since >= 600) tookOffNewSub++;
+            swap(c.onId, c.offId);
+          }
           l.approvedAt.push(t);
         } else {
           const on = l.players.filter(p => p.pos), bench = l.players.filter(p => !p.pos);
@@ -277,6 +282,23 @@ describe('rolling changes and fairness', () => {
       for (const p of l.players) if (!p.pos) worst = Math.max(worst, 2400 - p.since);
       expect(worst).toBeLessThanOrEqual(600);
     }
+    expect(tookOffNewSub).toBe(0); // the 15:00 change leaves 10:00 subs on
+  });
+
+  it('15:00 never takes off a 10:00 sub, even one with the most minutes', () => {
+    const l = newLive();
+    l.clock.base = 900;
+    l.approvedAt.push(600);
+    // A came on at 10:00 but has the most minutes; B-E have been on since kick-off.
+    l.players.forEach(p => ((p.secs = p.pos ? 800 : 300), (p.since = p.pos ? 0 : 600)));
+    l.players[0].secs = 890;
+    l.players[0].since = 600;
+    const off = suggestions(l, T0).map(c => c.offName);
+    expect(off).toHaveLength(3);
+    expect(off).not.toContain('A');
+    // Everyone came on at 10:00: nobody is taken off.
+    l.players.forEach(p => (p.since = 600));
+    expect(suggestions(l, T0)).toHaveLength(0);
   });
 
   it('3 subs always come on at 10:00', () => {

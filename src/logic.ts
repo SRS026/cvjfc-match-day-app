@@ -165,6 +165,8 @@ export const MAX_BENCH = 10 * 60;
  * 3. Everyone else: most minutes off, fewest minutes on, but only where it makes things fairer
  *    (the child coming off ends up at least MIN_GAIN ahead of the child coming on).
  *
+ * At 15:00, anyone who came on at 10:00 or later stays on.
+ *
  * Players are paired in order; the one coming on takes the position of the one going off.
  */
 export function suggestions(live: Live, now: number): Change[] {
@@ -180,7 +182,11 @@ export function suggestions(live: Live, now: number): Change[] {
   const first = (must: (r: Ranked) => boolean, order: (a: Ranked, b: Ranked) => number) => (a: Ranked, b: Ranked) =>
     Number(must(b)) - Number(must(a)) || order(a, b);
 
-  const pitch = all.filter(p => p.pos).sort(first(mustOff, offOrder));
+  // The 15:00 change never takes off anyone who came on at (or since) the 10:00 stop.
+  const at15 = target >= 15 * 60 - 1e-6 && target < 20 * 60 - 1e-6;
+  const justOn = (r: Ranked) => at15 && since.get(r.id)! >= 10 * 60 - 1e-6;
+
+  const pitch = all.filter(p => p.pos && !justOn(p)).sort(first(mustOff, offOrder));
   const bench = all.filter(p => !p.pos).sort(first(mustOn, onOrder));
   // Everyone on the pitch gains the same time before the change, so ranking is unaffected;
   // only the "does it help?" check needs the projected minutes.
